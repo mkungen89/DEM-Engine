@@ -1,0 +1,11 @@
+Binaries/
+Intermediate/
+Saved/
+DerivedDataCache/
+.vs/
+*.sln
+*.vcxproj*
+*.pdb
+*.exp
+*.lib
+*.obj

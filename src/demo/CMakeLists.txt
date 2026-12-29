@@ -54,6 +54,26 @@ SET(DEMOS
 )
 
 # ------------------------------------------------------------------------------
+option(DEME_BUILD_UE_CAPTURE "Build the optional UE particle recording demo" OFF)
+if(DEME_BUILD_UE_CAPTURE)
+    list(APPEND DEMOS DEMdemo_UECapture)
+endif()
+
+# Optional development bridge uses build-tree data and kernels beside the original solver.
+option(DEME_BUILD_UE_SOLVER "Build the live UE DEMSolver bridge" OFF)
+if(DEME_BUILD_UE_SOLVER)
+    add_library(DemeSolver SHARED "${PROJECT_SOURCE_DIR}/Unreal/Native/SolverBridge.cpp")
+    target_link_libraries(DemeSolver PRIVATE simulator_multi_gpu)
+    target_compile_features(DemeSolver PRIVATE cxx_std_17)
+    add_dependencies(DemeSolver sync_kernels)
+    if(WIN32)
+        add_custom_command(TARGET DemeSolver POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "$<TARGET_FILE:DEMERuntimeDataHelper>" "$<TARGET_FILE_DIR:DemeSolver>"
+            VERBATIM)
+    endif()
+endif()
+
 # Add all executables
 # ------------------------------------------------------------------------------
 

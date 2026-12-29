@@ -1,0 +1,12 @@
+{
+    "FileVersion": 3,
+    "EngineAssociation": "5.9",
+    "Category": "Simulation",
+    "Description": "DEM-Engine bridge test tray",
+    "Modules": [
+        { "Name": "DEMLab", "Type": "Runtime", "LoadingPhase": "Default" }
+    ],
+    "Plugins": [
+        { "Name": "DEMEBridge", "Enabled": true }
+    ]
+}
