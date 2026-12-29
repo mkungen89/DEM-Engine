@@ -10,7 +10,7 @@ public class DEMEBridge : ModuleRules
         PrivateDependencyModuleNames.Add("Projects");
         if (Target.Platform == UnrealTargetPlatform.Win64)
         {
-            foreach (string Library in new[] { "DemeCuda.dll", "DemeHip.dll", "DemeSolver.dll", "DEMERuntimeDataHelper.dll", "DemeChrono.dll", "DemeDrive.dll", "Chrono_core.dll", "Chrono_dem.dll" })
+            foreach (string Library in new[] { "DemeCuda.dll", "DemeHip.dll", "DemeSolver.dll", "DEMERuntimeDataHelper.dll", "DemeChrono.dll", "DemeDrive.dll", "Chrono_core.dll", "Chrono_dem.dll", "ChronoPour.exe", "SolverPour.exe" })
             {
                 string Binary = Path.Combine(PluginDirectory, "Binaries", "Win64", Library);
                 if (File.Exists(Binary))
