@@ -24,10 +24,22 @@ Consume 1.frame, 2.frame and subsequent files in order as fixed-size DemePour::F
 
 ### Bucket cycle
 
-Rebuild the workers and client together. Protocol 0x44504702 rejects older job and frame layouts.
+Rebuild the workers and client together. Protocol 0x44504703 rejects older job and frame layouts.
 
 - Stage::Dig starts with a local granular bed on the supplied excavated floor. Place the origin at the cut centre and set z to the floor elevation. A 51 cm wide bucket sweeps 70 cm in local negative X, then rises and holds. Five inclined teeth form an independent mesh so Frame::toothN measures only their sampled reaction. The shell and teeth move at 960 Hz. Use Job::Tool to display exactly the same motion at frame boundaries.
 - Keep the bed mass reserved for the whole 84-frame operation. Reject missing contact, an incomplete stroke or a stale surface. Classify settled centres with Job::Inside and retain their offsets from the final tool pose. Rasterize the remaining mass once as spill. An empty bucket is a possible physical outcome.
 - Stage::Unload uses the retained centres in cargo with the original mass per grain. The gate opens at the requested position. Stage::Pour remains available for regular seeded releases. Travel between operations is rigid. The solver has no articulated arm or hydraulic controller.
 
 The hardware check requires actual particle motion and nonzero tooth reaction. Native CPU protocol tests check geometry and message validation separately. The Windows builds and hardware checks must be run on the target machine.
+
+### Interactive hydraulic arm
+
+Stage::Manual keeps the same granular scene alive until the load has left the bucket. Set the initial joint state in Job::arm and the grid datum consistently in metres. Job::z is the excavated floor elevation. A 95 by 95 patch at 5 cm spacing leaves room for a swing. Check Job::Valid before launching. Rebuild clients and workers together.
+
+1. Publish one DemeArm::Input as N.input by renaming a closed temporary file. Use the job protocol version, tick N beginning at 1 and four signed valves in [-1,1] for swing, boom, stick and curl. Set finish to 0 during play. Do not send poses.
+2. Wait for N.frame, validate it and display the returned arm and particle centres. The worker consumes its input file. Delete processed frames on the client. A pending sample blocks the next input. Cancellation must stop the worker and restore the reserved ground.
+3. Set finish to 1 after unloading. Keep sending commands until the final frame. Settlement requires a clear tool and still grains. Require a clean process exit and measured tooth contact before transferring mass. Stop after at most 18,000 control ticks. The worker times out after five minutes without input.
+
+The hydraulic model integrates at 960 Hz, with 15 DEM integration steps per load sample. Both mesh wrenches are resolved about the moving tool origin in world coordinates. A Jacobian transpose maps the measured force and moment onto the four joints. The model uses signed differential pressure, shared metered flow, effective bulk modulus, gravity, reflected inertia, damping, joint limits and a 21 MPa relief setting. A compliant substrate supports the tool under the loose bed. Parameters are development approximations. No external force-feedback device is driven.
+
+The arm_feedback CTest checks the wrench projection by finite differences, neutral hold, load-dependent speed, relief, command validation and 120 file exchanges with synthetic reactions. Run the interactive client on the actual device to test the GPU feedback loop. Worker codes 12 through 15 indicate missing or invalid input, a failed contact sample, invalid linkage state or session length exceeded.

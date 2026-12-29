@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #pragma once
-#include "../DEMLab/Plugins/DEMEBridge/Source/DEMEBridge/Public/DemePour.h"
+#include "../DEMLab/Plugins/DEMEBridge/Source/DEMEBridge/Public/DemeArmControl.h"
+#include <chrono>
+#include <thread>
 #include <cstdio>
 #include <cstring>
 #include <exception>
@@ -75,6 +77,71 @@ inline bool Publish(const Frame& f) {
     out.write(reinterpret_cast<const char*>(&f),sizeof(f));
     out.close();
     return out.good() && std::rename("next.tmp",name.c_str()) == 0;
+}
+
+// The game sends one atomic control record per observed frame. A pause
+// therefore holds the simulation and cannot replay a stale joystick command.
+inline bool ReadControl(int n, DemeArm::Input& u) {
+    const auto name=std::to_string(n)+".input";
+    const auto end=std::chrono::steady_clock::now()+std::chrono::minutes(5);
+    while (std::chrono::steady_clock::now()<end) {
+        std::ifstream in(name,std::ios::binary);
+        if (in) {
+            if (!in.read(reinterpret_cast<char*>(&u),sizeof(u)) || in.peek()!=EOF) return false;
+            in.close();
+            std::remove(name.c_str());
+            return u.Valid(Version,n);
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return false;
+}
+
+// One GPU scene stays alive through cutting, transport, spillage and release.
+// No positions are re-seeded. A command controls the valves, never the pose.
+template<class Simulation>
+int Live(const Job& j,Engine engine) {
+    Simulation solver(j);
+    Frame f;
+    f.engine=engine;
+    f.count=j.count;
+    f.arm=j.arm;
+    int quiet=0;
+    for (int n=1;n<=DemeArm::MaxTicks;++n) {
+        DemeArm::Input cmd;
+        if (!ReadControl(n,cmd)) return 12;
+        f.number=n;
+        f.toothN=0;
+        float contact=0;
+        for (int i=0;i<Samples;++i) {
+            DemeArm::Reaction load;
+            if (!solver.Interact(f.arm.Tool(),load) || !load.Valid()) return 13;
+            f.toothN=std::max(f.toothN,load.tooth);
+            contact=std::max(contact,load.force.Norm());
+            DemeArm::SupportedStep(f.arm,cmd,load,j);
+            if (!f.arm.Valid()) return 14;
+        }
+        if (!solver.Step(f)) return 4;
+        f.held=f.Occupancy();
+        if (!f.Valid(j,engine,n)) return 4;
+        // A finish request is reversible until the bucket is clear and all
+        // grains have had time to come to rest on the ground or each other.
+        const auto tool=f.arm.Tool();
+        bool still=!f.held && n>=18 && contact<.1f && f.toothN<.1f &&
+                   tool.velocity.Norm()<.08f && tool.omega.Norm()<.08f;
+        for (int k=0;k<f.count && still;++k) {
+            const auto& g=f.p[k];
+            still=g.vx*g.vx+g.vy*g.vy+g.vz*g.vz<.04f;
+        }
+        quiet=still?quiet+1:0;
+        if (cmd.finish && quiet>=6) {
+            f.finalFrame=1;
+            if (!f.Valid(j,engine,n)) f.finalFrame=0;
+        }
+        if (!Publish(f)) return 5;
+        if (f.finalFrame) return 0;
+    }
+    return 15;
 }
 
 // A bucket pose changes every 15 solver steps. Read particles back at 30 Hz
@@ -164,6 +231,7 @@ int Run(int argc, char** argv, Engine engine) {
             if (!in.read(reinterpret_cast<char*>(&job),sizeof(job)) || in.peek()!=EOF) return 2;
         }
         if (!job.Valid()) return 3;
+        if (job.stage==Stage::Manual) return Live<Simulation>(job,engine);
         if (test) {
             // The hardware check must also be able to release the very same load.
             Job unload = Fixture();

@@ -53,7 +53,7 @@ struct Pour {
         sys.UseMeshNormals(false);
         sys.EnableMeshCollision(true);
         const auto id = sys.AddMesh(ground,100000.f);
-        if (j.stage == Stage::Dig) {
+        if (j.stage == Stage::Dig || j.stage == Stage::Manual) {
             shell = AddTool(false);
             teeth = AddTool(true);
         }
@@ -71,6 +71,26 @@ struct Pour {
         chrono::ChVector3d force, torque;
         sys.CollectMeshContactForces(teeth,force,torque);
         return float(force.Length());
+    }
+    // Each family reports a world wrench about its pose origin. Integrate
+    // both on the same linkage without counting terrain reactions twice.
+    bool Interact(const DemeArm::Pose& p, DemeArm::Reaction& r) {
+        float x,y,z,w;
+        p.Quaternion(x,y,z,w);
+        const chrono::ChVector3d pos(p.centre.x,p.centre.y,p.centre.z);
+        const chrono::ChVector3d vel(p.velocity.x,p.velocity.y,p.velocity.z);
+        const chrono::ChVector3d omega(p.omega.x,p.omega.y,p.omega.z);
+        for (int id : {shell,teeth})
+            sys.ApplyMeshMotion(id,pos,chrono::ChQuaternion<>(w,x,y,z),vel,omega);
+        if (!(sys.AdvanceSimulation(DemeArm::Dt)>0)) return false;
+        for (int id : {shell,teeth}) {
+            chrono::ChVector3d f,t;
+            sys.CollectMeshContactForces(id,f,t);
+            r.force=r.force+DemeArm::Vec{float(f.x()),float(f.y()),float(f.z())};
+            r.moment=r.moment+DemeArm::Vec{float(t.x()),float(t.y()),float(t.z())};
+            if (id==teeth) r.tooth=float(f.Length());
+        }
+        return r.Valid();
     }
     bool Step(Frame& f) {
         if (sys.GetNumParticles()!=size_t(f.count) || (shell<0 && !(sys.AdvanceSimulation(1.f/Rate)>0))) return false;

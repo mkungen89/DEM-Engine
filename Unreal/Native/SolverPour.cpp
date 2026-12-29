@@ -30,7 +30,7 @@ struct Pour {
         ground.SetFamily(14);
         solver.SetFamilyFixed(14);
         solver.AddMesh(ground);
-        if (j.stage == Stage::Dig) {
+        if (j.stage == Stage::Dig || j.stage == Stage::Manual) {
             // Prescribed families keep the meshes kinematic but retain the
             // particle reaction. Both start clear of the undisturbed bed.
             auto tool = [&](bool edge, unsigned family) {
@@ -42,7 +42,11 @@ struct Pour {
                 mesh.SetMaterial(mat);
                 mesh.SetMass(1200.f);
                 mesh.SetMOI(make_float3(120,120,120));
-                const auto a = j.Tool(0);
+                auto a = j.Tool(0);
+                if (j.stage == Stage::Manual) {
+                    const auto p = j.arm.Tool();
+                    a.x=p.centre.x; a.y=p.centre.y; a.z=p.centre.z;
+                }
                 mesh.SetInitPos(make_float3(a.x,a.y,a.z));
                 mesh.SetFamily(family);
                 solver.SetFamilyPrescribedLinVel(family);
@@ -71,6 +75,31 @@ struct Pour {
         if (forces.size()!=1) return -1;
         const auto v = forces.front();
         return std::sqrt(v.x*v.x+v.y*v.y+v.z*v.z);
+    }
+    // Angular velocity is owner-local in DEMSolver. The reduced forces
+    // and moments are world quantities, matching the Chrono adapter.
+    bool Interact(const DemeArm::Pose& p,DemeArm::Reaction& r) {
+        float x,y,z,w;
+        p.Quaternion(x,y,z,w);
+        const auto local=p.LocalVector(p.omega);
+        for (auto* mesh : {shell.get(),teeth.get()}) {
+            mesh->SetPos(make_float3(p.centre.x,p.centre.y,p.centre.z));
+            mesh->SetOriQ(make_float4(x,y,z,w));
+            mesh->SetAngVel(make_float3(local.x,local.y,local.z));
+            mesh->SetVel(make_float3(p.velocity.x,p.velocity.y,p.velocity.z));
+        }
+        solver.RequestContactUpdate();
+        solver.DoDynamicsThenSync(1./(Rate*Samples));
+        for (auto* mesh : {shell.get(),teeth.get()}) {
+            mesh->ContactWrenches(forces,torques);
+            if (forces.size()!=1 || torques.size()!=1) return false;
+            const auto v=forces[0],t=torques[0];
+            const DemeArm::Vec f{v.x,v.y,v.z};
+            r.force=r.force+f;
+            r.moment=r.moment+DemeArm::Vec{t.x,t.y,t.z};
+            if (mesh==teeth.get()) r.tooth=f.Norm();
+        }
+        return r.Valid();
     }
     bool Step(Frame& f) {
         if (!shell) solver.DoDynamicsThenSync(1./Rate);

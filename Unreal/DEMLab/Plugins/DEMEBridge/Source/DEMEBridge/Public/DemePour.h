@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #pragma once
+#include "DemeArm.h"
 #include <cmath>
 #include <cstdint>
 
 // Binary exchange between the game and a dedicated solver process. SI, local grid, Z up.
 // Never pass engine or solver objects across this boundary.
 namespace DemePour {
-constexpr std::uint32_t Version = 0x44504702;
+constexpr std::uint32_t Version = 0x44504703;
 constexpr int MaxCount = 768;
 constexpr int Side = 97;
 constexpr int Rate = 30;
 constexpr int Frames = 90;
 enum class Engine : int { Auto = 0, ChronoHIP = 1, ChronoCUDA = 2, SolverCUDA = 3, CPU = 4 };
 struct Grain { float x,y,z,vx,vy,vz; };
-enum class Stage : int { Pour, Dig, Unload };
+enum class Stage : int { Pour, Dig, Unload, Manual };
 constexpr int LiftFrame = 42;
 constexpr int DigFrames = 84;
 constexpr int Samples = 32;  // 15 integration steps per mesh update
@@ -50,6 +51,7 @@ struct Job {
     float pitch = 0, kg = 0, x = 0, y = 0, z = 0;
     float heights[Side * Side]{};
     Stage stage = Stage::Pour;
+    DemeArm::State arm;
     Grain cargo[MaxCount]{}; // actual retained centres, local to the raised bucket
     Grain Tool(float frame) const {
         Grain a = Stroke(frame);
@@ -78,7 +80,7 @@ struct Job {
         const float spacing = Radius() * 2.08f;
         const float dx = (i%n - (n-1)*.5f) * spacing;
         const float dy = (row%n - (n-1)*.5f) * spacing;
-        if (stage == Stage::Dig)
+        if (stage == Stage::Dig || stage == Stage::Manual)
             return {x+dx,y+dy,Surface(x+dx,y+dy)+spacing*(.55f+row/n),0,0,0};
         return {x + dx, y + dy, z + spacing * (.55f + row/n), dx*.12f, dy*.12f, 0};
     }
@@ -91,11 +93,16 @@ struct Job {
         return u >= v ? (1-u)*h[0] + (u-v)*h[1] + v*h[nx+1]
                       : (1-v)*h[0] + (v-u)*h[nx] + u*h[nx+1];
     }
+    bool InBounds(const DemeArm::Pose& pose) const {
+        const auto c=pose.centre;
+        return c.x>=.5f && c.y>=.5f && c.x<=Width()-.5f && c.y<=Length()-.5f && c.z> -2 && c.z<5;
+    }
     bool Valid() const {
         if (version != Version || count < 1 || count > MaxCount || nx < 3 || ny < 3 || nx > Side || ny > Side ||
             !(pitch >= .024f && pitch <= .251f && kg >= .03f && kg <= 1.0f &&
               x >= .27f && x <= Width()-.27f && y >= .27f && y <= Length()-.27f && z > -2 && z < 5)) return false;
-        if (stage < Stage::Pour || stage > Stage::Unload) return false;
+        if (stage < Stage::Pour || stage > Stage::Manual) return false;
+        if (stage == Stage::Manual && (!arm.Valid() || !InBounds(arm.Tool()))) return false;
         if (stage == Stage::Dig && !(x >= .39f && x+Reach+.28f <= Width() &&
                                      y >= .28f && y+.28f <= Length() && z <= 4)) return false;
         for (int i=0; i<nx*ny; ++i)
@@ -113,13 +120,28 @@ struct Frame {
     Engine engine = Engine::CPU;
     int number = 0, count = 0, finalFrame = 0;
     float toothN = 0; // maximum sampled reaction magnitude on the tooth mesh during this frame
+    DemeArm::State arm;
+    int held=0;
     Grain p[MaxCount]{};
+    // Count centres in the moving shell in tool coordinates. The entire bed
+    // remains in the same GPU system, including spilled grains.
+    int Occupancy() const {
+        const auto pose=arm.Tool();
+        int n=0;
+        for(int i=0;i<count;++i) {
+            const auto v=pose.Local({p[i].x,p[i].y,p[i].z});
+            if (v.x>=-.27f && v.x<=.25f && std::abs(v.y)<=.255f && v.z>0 && v.z<=.30f) ++n;
+        }
+        return n;
+    }
     bool Valid(const Job& job, Engine expected, int index) const {
         if (engine < Engine::ChronoHIP || engine > Engine::SolverCUDA ||
-            version != Version || number != index || index < 1 || index > Frames || engine != expected ||
+            version != Version || number != index || index < 1 || index > (job.stage==Stage::Manual ? DemeArm::MaxTicks : Frames) || engine != expected ||
             count != job.count || count < 1 || count > MaxCount || (finalFrame != 0 && finalFrame != 1)) return false;
         if (!(toothN >= 0 && toothN < 1.e8f)) return false;
         if (job.stage == Stage::Dig && (index > DigFrames || finalFrame != (index == DigFrames))) return false;
+        if (job.stage == Stage::Manual && (!arm.Valid() || (arm.base-job.arm.base).Norm()>.0001f ||
+            !job.InBounds(arm.Tool()) || held!=Occupancy() || (finalFrame && held))) return false;
         double sum2 = 0;
         bool grounded = false;
         for (int i=0; i<count; ++i) {
@@ -137,5 +159,6 @@ struct Frame {
         return !finalFrame || (index >= 18 && (job.stage == Stage::Dig || grounded) && sum2 < .32*.32*count);
     }
 };
-static_assert(sizeof(Grain)==24 && sizeof(Job)==40+Side*Side*4+MaxCount*24 && sizeof(Frame)==24+MaxCount*24, "Pour ABI");
+static_assert(sizeof(Grain)==24 && sizeof(DemeArm::State)==72 && sizeof(DemeArm::Input)==28 &&
+    sizeof(Job)==112+Side*Side*4+MaxCount*24 && sizeof(Frame)==100+MaxCount*24, "Pour ABI");
 }
