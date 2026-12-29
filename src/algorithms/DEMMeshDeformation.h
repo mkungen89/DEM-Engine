@@ -2,16 +2,22 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #ifndef DEME_MESH_DEFORMATION_H
 #define DEME_MESH_DEFORMATION_H
-#include <cuda_runtime.h>
 #include <cstddef>
 #include "algorithms/DEMMeshPatchCenter.h"
 namespace deme {
+// Keep the native stream type and the existing CUDA ABI. Both translation units must use the same backend.
+#if defined(DEME_MESH_USE_HIP)
+using MeshStream = hipStream_t;
+#else
+using MeshStream = cudaStream_t;
+#endif
+
 // Validate input (and the result of an incremental update) before mutating persistent geometry.
 void ValidateMeshVectors(const float3* input,
                          const float3* current,
                          size_t count,
                          unsigned int* invalid,
-                         cudaStream_t stream);
+                         MeshStream stream);
 // Apply local vertex updates, then scatter through fixed connectivity to the solver's triangle soup.
 void DeformMeshVertices(const float3* input,
                         float3* vertices,
@@ -22,7 +28,7 @@ void DeformMeshVertices(const float3* input,
                         float3* node1,
                         float3* node2,
                         float3* node3,
-                        cudaStream_t stream);
+                        MeshStream stream);
 // Preserve the single-patch origin; otherwise apply the shared inward-offset policy using current device geometry.
 void RefreshMeshPatchCenters(const size_t* offsets,
                              const size_t* triangles,
@@ -35,6 +41,6 @@ void RefreshMeshPatchCenters(const size_t* offsets,
                              size_t vertex_count,
                              double* diagonal,
                              MeshPatchCenterOptions options,
-                             cudaStream_t stream);
+                             MeshStream stream);
 }  // namespace deme
 #endif

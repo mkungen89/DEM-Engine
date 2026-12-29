@@ -1,11 +1,27 @@
 // Copyright (c) 2026, SBEL GPU Development Team
 // SPDX-License-Identifier: BSD-3-Clause
 #include "algorithms/DEMMeshDeformation.h"
-#include "core/utils/Logger.hpp"
+#if defined(DEME_MESH_USE_HIP)
+    #include <stdexcept>
+    #include <string>
+#else
+    #include "core/utils/Logger.hpp"
+#endif
 
 namespace deme {
 namespace {
 constexpr unsigned int MESH_DEFORMATION_BLOCK = 128;
+
+// Inspect launch errors without synchronizing the worker stream. The solver logger still depends on CUDA.
+inline void CheckMeshLaunch() {
+#if defined(DEME_MESH_USE_HIP)
+    const hipError_t error = hipGetLastError();
+    if (error != hipSuccess)
+        throw std::runtime_error(std::string("HIP mesh launch failed: ") + hipGetErrorString(error));
+#else
+    DEME_GPU_CALL(cudaGetLastError());
+#endif
+}
 
 // Validate every coordinate before any geometry is changed, including incremental overflow.
 __global__ void validateVectors(const float3* input, const float3* current, size_t count, unsigned int* invalid) {
@@ -135,11 +151,11 @@ void ValidateMeshVectors(const float3* input,
                          const float3* current,
                          size_t count,
                          unsigned int* invalid,
-                         cudaStream_t stream) {
+                         MeshStream stream) {
     if (count) {
         validateVectors<<<(count + MESH_DEFORMATION_BLOCK - 1) / MESH_DEFORMATION_BLOCK, MESH_DEFORMATION_BLOCK, 0,
                           stream>>>(input, current, count, invalid);
-        DEME_GPU_CALL(cudaGetLastError());
+        CheckMeshLaunch();
     }
 }
 
@@ -152,16 +168,16 @@ void DeformMeshVertices(const float3* input,
                         float3* node1,
                         float3* node2,
                         float3* node3,
-                        cudaStream_t stream) {
+                        MeshStream stream) {
     if (count) {
         updateVertices<<<(count + MESH_DEFORMATION_BLOCK - 1) / MESH_DEFORMATION_BLOCK, MESH_DEFORMATION_BLOCK, 0,
                          stream>>>(input, vertices, count, increment);
-        DEME_GPU_CALL(cudaGetLastError());
+        CheckMeshLaunch();
     }
     if (triangles) {
         scatterVertices<<<(triangles + MESH_DEFORMATION_BLOCK - 1) / MESH_DEFORMATION_BLOCK, MESH_DEFORMATION_BLOCK, 0,
                           stream>>>(vertices, faces, triangles, node1, node2, node3);
-        DEME_GPU_CALL(cudaGetLastError());
+        CheckMeshLaunch();
     }
 }
 
@@ -176,15 +192,15 @@ void RefreshMeshPatchCenters(const size_t* offsets,
                              size_t vertex_count,
                              double* diagonal,
                              MeshPatchCenterOptions options,
-                             cudaStream_t stream) {
+                             MeshStream stream) {
     if (patches > 1) {
         meshDiagonal<<<1, MESH_DEFORMATION_BLOCK, 0, stream>>>(vertices, vertex_count, diagonal);
-        DEME_GPU_CALL(cudaGetLastError());
+        CheckMeshLaunch();
     }
     if (patches) {
         patchCenters<<<patches, MESH_DEFORMATION_BLOCK, 0, stream>>>(offsets, triangles, patches, node1, node2, node3,
                                                                      centers, diagonal, options);
-        DEME_GPU_CALL(cudaGetLastError());
+        CheckMeshLaunch();
     }
 }
 }  // namespace deme

@@ -2,7 +2,11 @@
 // SPDX-License-Identifier: BSD-3-Clause
 #ifndef DEME_MESH_PATCH_CENTER_H
 #define DEME_MESH_PATCH_CENTER_H
-#include <cuda_runtime.h>
+#if defined(DEME_MESH_USE_HIP)
+    #include <hip/hip_runtime.h>
+#else
+    #include <cuda_runtime.h>
+#endif
 #include <cmath>
 #include <cstddef>
 
