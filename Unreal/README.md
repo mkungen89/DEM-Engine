@@ -126,3 +126,5 @@ cmake -S Native -B build-cpu -DCMAKE_BUILD_TYPE=Release
 cmake --build build-cpu --config Release
 ctest --test-dir build-cpu -C Release --output-on-failure
 ```
+
+See [native coupling and comparison](Chrono/README.md) for the Chrono drive, GPU DEM and measured blade reaction.

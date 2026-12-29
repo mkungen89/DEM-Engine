@@ -28,6 +28,7 @@ struct FDEMETrayState
     TArray<uint8> Recording;
     void* Library = nullptr;
     void* Context = nullptr;
+    DemeLab::ResistanceFn Resistance = nullptr;
     DemeLab::AdvanceFn Advance = nullptr;
     DemeLab::DestroyFn Destroy = nullptr;
 
@@ -38,6 +39,7 @@ struct FDEMETrayState
         if (Context && Destroy)
             Destroy(Context);
         Context = nullptr;
+        Resistance = nullptr;
         Advance = nullptr;
         Destroy = nullptr;
         if (Library)
@@ -62,7 +64,9 @@ struct FDEMETrayState
             FPlatformProcess::GetDllExport(Library, TEXT("DemeCreate")));
         Advance = reinterpret_cast<DemeLab::AdvanceFn>(FPlatformProcess::GetDllExport(Library, TEXT("DemeAdvance")));
         Destroy = reinterpret_cast<DemeLab::DestroyFn>(FPlatformProcess::GetDllExport(Library, TEXT("DemeDestroy")));
-        if (Create && Advance && Destroy)
+        Resistance = reinterpret_cast<DemeLab::ResistanceFn>(
+            FPlatformProcess::GetDllExport(Library, TEXT("DemeResistance")));
+        if (Create && Advance && Destroy && Resistance)
             Context = Create(DemeLab::Abi, DemeLab::Count, static_cast<int>(sizeof(DemeLab::Grain)));
         if (!Context)
             Unload();
@@ -139,6 +143,7 @@ void ADEMETray::ResetSimulation()
     State.Reset();
     State = MakeShared<FDEMETrayState>();
     DemeLab::Seed(State->Buffers[0]);
+    ResistanceN = 0.f;
     ManualInput = 0.f;
     ActiveBackend = TEXT("CPU");
     if (Backend == EDEMEBackend::Recording)
@@ -156,6 +161,11 @@ void ADEMETray::ResetSimulation()
             State->Recording.Reset();
             ActiveBackend = TEXT("CPU (invalid or missing DEME.bin)");
         }
+    }
+    else if (Backend == EDEMEBackend::ChronoDEM)
+    {
+        ActiveBackend = State->TryLoad(TEXT("DemeChrono.dll")) ? TEXT("Chrono DEM") :
+                                                                TEXT("CPU (Chrono DEM unavailable)");
     }
     else if (Backend == EDEMEBackend::Solver)
     {
@@ -220,7 +230,8 @@ void ADEMETray::Tick(float DeltaSeconds)
     }
     else
     {
-        const float Axis = bAutomaticBlade ? (S.Elapsed < 0.8f ? 0.f : static_cast<float>(S.Direction)) : ManualInput;
+        const float Command = bAutomaticBlade ? (S.Elapsed < 0.8f ? 0.f : static_cast<float>(S.Direction)) : ManualInput;
+        const float Axis = FMath::Clamp(DriveAxis(Command, S.BladeX, Duration), -1.f, 1.f);
         const float Target = FMath::Clamp(S.BladeX + Axis * DemeLab::Speed * Duration, DemeLab::Start, DemeLab::Stop);
         const float Velocity = (Target - S.BladeX) / Duration;
         if (Target >= DemeLab::Stop)
@@ -230,7 +241,8 @@ void ADEMETray::Tick(float DeltaSeconds)
         if (S.Context)
         {
             const int Result = S.Advance(S.Context, Input, Output, Steps, S.BladeX, Velocity);
-            if (Result != 0 || !DemeLab::Valid(Output))
+            ResistanceN = Result == 0 ? S.Resistance(S.Context) : 0.f;
+            if (Result != 0 || !DemeLab::Valid(Output) || !FMath::IsFinite(ResistanceN) || ResistanceN < 0.f)
             {
                 UE_LOG(LogDEMETray, Warning, TEXT("GPU batch failed (%d), switching to CPU"), Result);
                 S.Unload();
@@ -238,7 +250,7 @@ void ADEMETray::Tick(float DeltaSeconds)
             }
         }
         if (!S.Context)
-            DemeLab::AdvanceCpu(Input, Output, Steps, S.BladeX, Velocity);
+            ResistanceN = DemeLab::AdvanceCpu(Input, Output, Steps, S.BladeX, Velocity);
         if (!DemeLab::Valid(Output))
         {
             bSimulationPaused = true;
@@ -246,6 +258,7 @@ void ADEMETray::Tick(float DeltaSeconds)
             return;
         }
         S.BladeX = Target;
+        OnBatchComplete(Target, Duration);
     }
     S.Current = 1 - S.Current;
     RefreshInstances();

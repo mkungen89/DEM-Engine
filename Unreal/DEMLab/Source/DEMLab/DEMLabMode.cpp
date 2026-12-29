@@ -60,6 +60,8 @@ void ADEMLabController::BeginPlay()
         Tray->Backend = EDEMEBackend::CUDA;
     else if (Mode.Equals(TEXT("HIP"), ESearchCase::IgnoreCase))
         Tray->Backend = EDEMEBackend::HIP;
+    else if (Mode.Equals(TEXT("ChronoDEM"), ESearchCase::IgnoreCase))
+        Tray->Backend = EDEMEBackend::ChronoDEM;
     else if (Mode.Equals(TEXT("Solver"), ESearchCase::IgnoreCase))
         Tray->Backend = EDEMEBackend::Solver;
     else if (Mode.Equals(TEXT("Recording"), ESearchCase::IgnoreCase))

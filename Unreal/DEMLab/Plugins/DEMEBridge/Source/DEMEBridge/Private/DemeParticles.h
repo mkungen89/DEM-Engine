@@ -33,6 +33,7 @@ static_assert(sizeof(Grain) == 24, "Unexpected ABI packing");
 // Fixed memory layout across the UE module and optional GPU DLL. The caller owns both snapshots.
 using CreateFn = void* (*)(int, int, int);
 using AdvanceFn = int (*)(void*, const Grain*, Grain*, int, float, float);
+using ResistanceFn = float (*)(void*);
 using DestroyFn = void (*)(void*);
 
 // Slight offsets between courses break vertical stacks while keeping all initial centres disjoint.
@@ -60,7 +61,8 @@ DEME_HD inline float NormalForce(float distance, float projectedSpeed) {
 
 // Each worker reads the same immutable snapshot and writes one result. Small, fixed O(N^2)
 // reference scene, avoiding atomics and solver-wide CUDA/JIT dependencies.
-DEME_HD inline Grain Integrate(const Grain* grains, int i, float blade, float speed) {
+DEME_HD inline Grain Integrate(const Grain* grains, int i, float blade, float speed,
+                               float* impulse = nullptr) {
     Grain a = grains[i];
     float ax = 0.f, ay = 0.f, az = -9.81f;
     for (int j = 0; j < Count; ++j) {
@@ -92,6 +94,9 @@ DEME_HD inline Grain Integrate(const Grain* grains, int i, float blade, float sp
     // Project on the open tray and moving vertical plane. Wall response is intentionally inelastic.
     if (a.x < blade + Radius) {
         a.x = blade + Radius;
+        // Each grain has unit mass in kg. Only the normal impulse transmitted by the blade counts.
+        if (impulse)
+            *impulse += fmaxf(0.f, speed - a.vx);
         a.vx = fmaxf(a.vx, speed);
     }
     if (a.x > HalfX - Radius) {
@@ -113,15 +118,19 @@ DEME_HD inline Grain Integrate(const Grain* grains, int i, float blade, float sp
 }
 
 // Host reference and fallback path. Keep the input untouched if the GPU rejects a batch.
-inline void AdvanceCpu(const Grain* input, Grain* output, int steps, float blade, float speed) {
+inline float AdvanceCpu(const Grain* input, Grain* output, int steps, float blade, float speed) {
+    if (steps < 1 || steps > MaxSteps)
+        return 0.f;
+    float impulse = 0.f;
     Grain temp[Count];
     const Grain* from = input;
     for (int step = 1; step <= steps; ++step) {
         Grain* to = ((steps - step) % 2 == 0) ? output : temp;
         for (int i = 0; i < Count; ++i)
-            to[i] = Integrate(from, i, blade + speed * (step * Dt), speed);
+            to[i] = Integrate(from, i, blade + speed * (step * Dt), speed, &impulse);
         from = to;
     }
+    return impulse / (steps * Dt);
 }
 
 inline bool Valid(const Grain* grains) {

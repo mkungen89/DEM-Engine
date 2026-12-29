@@ -17,7 +17,8 @@ enum class EDEMEBackend : uint8
     CUDA,
     HIP,
     Solver,
-    Recording
+    Recording,
+    ChronoDEM
 };
 
 /** Small local-space, fixed-step DEM test. X runs along the tray and Z points up. */
@@ -46,7 +47,11 @@ public:
     bool bAutomaticBlade = true;
 
     UFUNCTION(BlueprintCallable, Category="DEM")
-    void ResetSimulation();
+    virtual void ResetSimulation();
+
+    /** Last opposing load in newtons. The portable solver averages impulse over this batch. */
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="DEM")
+    float ResistanceN = 0.f;
 
     /** Set manual speed from -1 to 1. Calling this stops automatic motion. */
     UFUNCTION(BlueprintCallable, Category="DEM")
@@ -57,6 +62,11 @@ public:
 
     UFUNCTION(BlueprintPure, Category="DEM")
     int32 GetGrainCount() const;
+
+protected:
+    // External drives may use the previous completed load without touching device memory.
+    virtual float DriveAxis(float Command, float BladeM, float StepSeconds) { return Command; }
+    virtual void OnBatchComplete(float BladeM, float StepSeconds) {}
 
 private:
     void RefreshInstances();

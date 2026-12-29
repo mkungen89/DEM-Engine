@@ -3,11 +3,11 @@ setlocal EnableExtensions DisableDelayedExpansion
 pushd "%~dp0" || exit /b 1
 set "MODE=CPU"
 if "%~1"=="" goto locate
-for %%M in (CPU CUDA HIP Solver Recording Editor Package) do if /i "%~1"=="%%M" (
+for %%M in (CPU CUDA HIP Solver ChronoDEM Recording Editor Package) do if /i "%~1"=="%%M" (
     set "MODE=%%M"
     goto locate
 )
-echo Usage: Start_DEMLab.cmd [CPU^|CUDA^|HIP^|Solver^|Recording^|Editor^|Package]
+echo Usage: Start_DEMLab.cmd [CPU^|CUDA^|HIP^|Solver^|ChronoDEM^|Recording^|Editor^|Package]
 goto fail
 
 :locate

@@ -38,7 +38,8 @@ static void CheckDevice(const Grain* initial, const char* path) {
     const auto DemeCreate = reinterpret_cast<CreateFn>(symbol("DemeCreate"));
     const auto DemeAdvance = reinterpret_cast<AdvanceFn>(symbol("DemeAdvance"));
     const auto DemeDestroy = reinterpret_cast<DestroyFn>(symbol("DemeDestroy"));
-    Require(DemeCreate && DemeAdvance && DemeDestroy, "missing exports");
+    const auto Reaction = reinterpret_cast<ResistanceFn>(symbol("DemeResistance"));
+    Require(Reaction && DemeCreate && DemeAdvance && DemeDestroy, "missing exports");
     Require(!DemeCreate(Abi + 1, Count, sizeof(Grain)), "wrong ABI accepted");
     void* ctx = DemeCreate(Abi, Count, sizeof(Grain));
     Require(ctx != nullptr, "GPU unavailable or allocation failed");
@@ -54,6 +55,13 @@ static void CheckDevice(const Grain* initial, const char* path) {
             Require(fabsf(a.vx - b.vx) + fabsf(a.vy - b.vy) + fabsf(a.vz - b.vz) < 0.01f, "GPU velocity");
         }
     }
+    Grain face[Count];
+    Seed(face);
+    face[0].x = Start + Radius;
+    const float ref = AdvanceCpu(face, expected, 1, Start, Speed);
+    Require(DemeAdvance(ctx, face, result, 1, Start, Speed) == 0, "wall step");
+    Require(ref > 0.f && fabsf(Reaction(ctx) - ref) < 0.01f, "GPU reaction");
+    Require(DemeAdvance(ctx, initial, result, 1, Start, 0.f) == 0 && Reaction(ctx) == 0.f, "stale reaction");
     DemeDestroy(ctx);
 #if defined(_WIN32)
     FreeLibrary(library);
@@ -68,7 +76,11 @@ int main(int argc, char** argv) {
     Grain a[Count], b[Count], baseline[Count];
     Seed(a);
     Require(Valid(a), "seed");
-    AdvanceCpu(a, baseline, 1, Start, 0.f);
+    Require(AdvanceCpu(a, baseline, 1, Start, 0.f) == 0.f, "reaction without contact");
+    a[0].x = Start + Radius;
+    const float reaction = AdvanceCpu(a, b, 1, Start, Speed);
+    Require(fabsf(reaction * Dt - Speed) < 1.e-5f, "unit grain momentum");
+    Seed(a);
     Require(baseline[0].vz < 0.f && baseline[0].z < a[0].z, "gravity");
     Require(NormalForce(2.f * Radius, -1.f) == 0.f && NormalForce(0.10f, 0.f) > 0.f, "normal force");
     a[1] = a[0];

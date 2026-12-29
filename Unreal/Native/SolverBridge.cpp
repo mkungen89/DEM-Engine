@@ -22,6 +22,9 @@ struct LiveTray {
     deme::DEMSolver solver;
     std::shared_ptr<deme::DEMTracker> tracker;
 
+    std::vector<float3> forces, torques;
+    float resistance = 0.f;
+
     LiveTray() {
         solver.UseFrictionlessHertzianModel();
         auto material = solver.LoadMaterial({{"E", 6.37e5f}, {"nu", 0.3f}, {"CoR", 0.3f}});
@@ -50,6 +53,11 @@ struct LiveTray {
         tracker->SetVel(make_float3(speed, 0.f, 0.f));
         solver.RequestContactUpdate();
         solver.DoDynamicsThenSync(steps / 480.0);
+        // The plane normal is +X. Its last synchronized reaction is opposite to the push.
+        tracker->ContactWrenches(forces, torques);
+        if (forces.size() != 1 || !std::isfinite(forces[0].x))
+            return -5;
+        resistance = fmaxf(0.f, -forces[0].x);
         const auto p = solver.GetClumpPositionsHandover();
         const auto v = solver.GetOwnerVelocity(0, Count);
         if (p.size() != Count || v.size() != Count)
@@ -89,6 +97,10 @@ DEME_EXPORT int DemeAdvance(void* handle, const DemeLab::Grain* input, DemeLab::
         std::fprintf(stderr, "DEMSolver step failed\n");
     }
     return -4;
+}
+
+DEME_EXPORT float DemeResistance(void* handle) noexcept {
+    return handle ? static_cast<LiveTray*>(handle)->resistance : 0.f;
 }
 
 DEME_EXPORT void DemeDestroy(void* handle) noexcept {
