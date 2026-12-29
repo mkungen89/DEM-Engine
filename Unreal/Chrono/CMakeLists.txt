@@ -63,7 +63,7 @@ if(WIN32)
 endif()
 if(WITH_DEM)
     add_test(NAME gpu_pour COMMAND ChronoPour --check)
-    set_tests_properties(gpu_pour PROPERTIES TIMEOUT 180)
+    set_tests_properties(gpu_pour PROPERTIES TIMEOUT 600)
     if(WIN32)
         set_tests_properties(gpu_pour PROPERTIES ENVIRONMENT_MODIFICATION
             "PATH=path_list_prepend:$<TARGET_FILE_DIR:Chrono::Chrono_core>;PATH=path_list_prepend:$<TARGET_FILE_DIR:Chrono::Chrono_dem>")

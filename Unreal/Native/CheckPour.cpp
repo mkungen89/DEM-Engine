@@ -5,6 +5,36 @@
 using namespace DemePour;
 
 int main() {
+    Job cut = CutFixture();
+    if (!cut.Valid()) return 13;
+    // Inspect the same triangle stream consumed by both native solvers.
+    std::vector<Grain> teeth;
+    int triangleCount = 0;
+    Bucket(true, [&](float x,float y,float z){ teeth.push_back({x,y,z,0,0,0}); },
+        [&](int a,int b,int c){
+            const auto v = teeth.at(a), u = teeth.at(b), w = teeth.at(c);
+            if ((u.x-v.x)*(w.y-v.y)-(w.x-v.x)*(u.y-v.y)>0) ++triangleCount;
+        });
+    if (triangleCount != Teeth*2 || teeth.size()!=Teeth*4) return 14;
+    const Grain a = cut.Tool(0), b = cut.Tool(LiftFrame), raised = cut.Tool(DigFrames);
+    int crossed = 0;
+    for (int i=0; i<cut.count; ++i) {
+        const auto g = cut.Seed(i);
+        for (int k=0; k<Teeth; ++k) {
+            const auto tip = teeth.at(4*k);
+            if (a.x+tip.x > g.x+cut.Radius() && b.x+tip.x < g.x &&
+                g.y>a.y+tip.y && g.y<a.y+tip.y+ToothWidth &&
+                b.z+tip.z>0 && b.z+tip.z<2*cut.Radius() && g.z<2*cut.Radius()) ++crossed;
+        }
+    }
+    if (crossed<1 || raised.z-b.z < .6f || Motion(DigFrames,0).vz!=0) return 15;
+    Grain load = {raised.x,raised.y,raised.z+cut.Radius(),0,0,0};
+    if (!cut.Inside(load)) return 16;
+    load.x += .3f;
+    if (cut.Inside(load)) return 17;
+    cut.x = .30f;
+    if (cut.Valid()) return 18;
+    std::printf("PASS tooth sweep traverses %d bed centres before lift\n",crossed);
     Job j = Fixture();
     if (!j.Valid()) return 1;
     int vertices = 0, faces = 0;

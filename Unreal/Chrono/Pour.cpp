@@ -10,6 +10,15 @@ using namespace chrono::dem;
 using chrono::ChVector3f;
 struct Pour {
     ChSystemDemMesh sys;
+    int shell = -1, teeth = -1;
+
+    // Rigid moving triangle soups share a transform but report separate reactions.
+    int AddTool(bool cuttingEdge) {
+        auto mesh = std::make_shared<chrono::ChTriangleMeshConnected>();
+        Bucket(cuttingEdge,[&](float x,float y,float z){ mesh->GetCoordsVertices().emplace_back(x,y,z); },
+               [&](int a,int b,int c){ mesh->GetIndicesVertices().emplace_back(a,b,c); });
+        return int(sys.AddMesh(mesh, 1200.f));
+    }
     explicit Pour(const Job& j)
         : sys(j.Radius(),2600.f,ChVector3f(j.Width(),j.Length(),10.f),
               ChVector3f(j.Width()*.5f,j.Length()*.5f,2.f)) {
@@ -44,12 +53,27 @@ struct Pour {
         sys.UseMeshNormals(false);
         sys.EnableMeshCollision(true);
         const auto id = sys.AddMesh(ground,100000.f);
+        if (j.stage == Stage::Dig) {
+            shell = AddTool(false);
+            teeth = AddTool(true);
+        }
         sys.Initialize();
         const chrono::ChVector3d zero(0,0,0);
         sys.ApplyMeshMotion(id,zero,chrono::ChQuaternion<>(1,0,0,0),zero,zero);
     }
+    // Chrono holds a prescribed mesh pose between updates.
+    float Move(const Grain& a) {
+        const chrono::ChVector3d position(a.x,a.y,a.z), velocity(a.vx,0,a.vz), zero(0,0,0);
+        const chrono::ChQuaternion<> identity(1,0,0,0);
+        for (int id : {shell,teeth})
+            sys.ApplyMeshMotion(id,position,identity,velocity,zero);
+        if (!(sys.AdvanceSimulation(1.f/(Rate*Samples))>0)) return -1;
+        chrono::ChVector3d force, torque;
+        sys.CollectMeshContactForces(teeth,force,torque);
+        return float(force.Length());
+    }
     bool Step(Frame& f) {
-        if (sys.GetNumParticles()!=size_t(f.count) || !(sys.AdvanceSimulation(1.f/Rate)>0)) return false;
+        if (sys.GetNumParticles()!=size_t(f.count) || (shell<0 && !(sys.AdvanceSimulation(1.f/Rate)>0))) return false;
         for (int i=0; i<f.count; ++i) {
             const auto x = sys.GetParticlePosition(i), v = sys.GetParticleVelocity(i);
             f.p[i] = {x.x(),x.y(),x.z(),v.x(),v.y(),v.z()};
